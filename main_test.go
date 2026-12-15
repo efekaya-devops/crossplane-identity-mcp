@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func runSession(t *testing.T, input string) []map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	serve(strings.NewReader(input), &out)
+	var lines []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("response is not JSON: %v (%q)", err, line)
+		}
+		lines = append(lines, m)
+	}
+	return lines
+}
+
+func request(id any, method string, params any) string {
+	m := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
+	if params != nil {
+		m["params"] = params
+	}
+	b, _ := json.Marshal(m)
+	return string(b) + "\n"
+}
+
+func toolCall(id any, tool string, args map[string]any) string {
+	return request(id, "tools/call", map[string]any{"name": tool, "arguments": args})
+}
+
+func textOf(t *testing.T, line map[string]any) string {
+	t.Helper()
+	content, ok := line["result"].(map[string]any)["content"].([]any)
+	if !ok || len(content) == 0 {
+		t.Fatalf("line has no text content: %v", line)
+	}
+	item := content[0].(map[string]any)
+	if item["type"] != "text" {
+		t.Fatalf("content type is %v, want text", item["type"])
+	}
+	return item["text"].(string)
+}
+
+func TestScriptedSession(t *testing.T) {
+	in := request(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"}) +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		request(2, "tools/list", nil) +
+		toolCall(3, "explain_kind", map[string]any{"query": "LinuxWebApp"}) +
+		toolCall(4, "explain_kind", map[string]any{"query": "LinuxFunctionApp"}) +
+		toolCall(5, "explain_kind", map[string]any{"query": "Subnet"}) +
+		toolCall(6, "terraform_to_crossplane", map[string]any{"terraform_type": "azurerm_storage_account"}) +
+		toolCall(7, "cloud_id_to_kind", map[string]any{"id": "/subscriptions/0000/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/acc1"}) +
+		toolCall(8, "cloud_id_to_kind", map[string]any{"id": "arn:aws:ecs:eu-west-1:123456789012:cluster/c1"}) +
+		request(9, "bogus/method", nil) +
+		"this is not json\n"
+
+	lines := runSession(t, in)
+
+	// 1 init + 1 list + 6 calls + 1 unknown method + 1 parse error;
+	// the notification produced no line.
+	if len(lines) != 10 {
+		t.Fatalf("got %d response lines, want 10 (notification must not be answered)", len(lines))
+	}
+
+	// initialize
+	res := lines[0]["result"].(map[string]any)
+	if res["protocolVersion"] != "2025-06-18" {
+		t.Errorf("protocolVersion = %v", res["protocolVersion"])
+	}
+	if si := res["serverInfo"].(map[string]any); si["name"] != "ortoo" || si["version"] != "0.1.0" {
+		t.Errorf("serverInfo = %v", si)
+	}
+	if caps := res["capabilities"].(map[string]any); caps["tools"] == nil {
+		t.Errorf("capabilities.tools missing: %v", caps)
+	}
+
+	// tools/list: exactly the four tools
+	listRes := lines[1]["result"].(map[string]any)
+	tools, _ := listRes["tools"].([]any)
+	want := []string{"explain_kind", "terraform_to_crossplane", "cloud_id_to_kind", "list_wedge_risk"}
+	if len(tools) != len(want) {
+		t.Fatalf("got %d tools, want %d", len(tools), len(want))
+	}
+	for i, tl := range tools {
+		tool := tl.(map[string]any)
+		if tool["name"] != want[i] {
+			t.Errorf("tool %d = %v, want %s", i, tool["name"], want[i])
+		}
+		if tool["inputSchema"] == nil || tool["description"] == nil {
+			t.Errorf("tool %s missing description or inputSchema", want[i])
+		}
+		if ann := tool["annotations"].(map[string]any); ann["readOnlyHint"] != true {
+			t.Errorf("tool %s annotations = %v", want[i], ann)
+		}
+	}
+
+	// explain_kind: single match, templated
+	text := textOf(t, lines[2])
+	if !strings.Contains(text, "templated") || !strings.Contains(text, "Microsoft.Web/sites/{name}") {
+		t.Errorf("LinuxWebApp answer missing expected text:\n%s", text)
+	}
+
+	// explain_kind: provider-generated advice
+	text = textOf(t, lines[3])
+	if !strings.Contains(text, "provider-generated") || !strings.Contains(text, "Pin only the full ARM ID") {
+		t.Errorf("LinuxFunctionApp answer missing expected text:\n%s", text)
+	}
+
+	// explain_kind: multiple matches, both providers
+	text = textOf(t, lines[4])
+	if !strings.Contains(text, "aws_subnet") || !strings.Contains(text, "azurerm_subnet") {
+		t.Errorf("Subnet answer missing aws and azure matches:\n%s", text)
+	}
+	if !strings.Contains(strings.ToLower(text), "narrow") {
+		t.Errorf("Subnet answer does not ask to narrow down:\n%s", text)
+	}
+
+	// terraform_to_crossplane
+	text = textOf(t, lines[5])
+	if !strings.Contains(text, "storage.azure.upbound.io/") {
+		t.Errorf("storage account answer missing storage.azure.upbound.io/:\n%s", text)
+	}
+	if !strings.Contains(text, `managementPolicies: ["Observe"]`) {
+		t.Errorf("storage account answer missing Observe manifest:\n%s", text)
+	}
+
+	// cloud_id_to_kind: ARM id
+	text = textOf(t, lines[6])
+	if !strings.Contains(text, "azurerm_storage_account") {
+		t.Errorf("ARM id answer missing azurerm_storage_account:\n%s", text)
+	}
+
+	// cloud_id_to_kind: ARN id
+	text = textOf(t, lines[7])
+	if !strings.Contains(text, "aws_ecs_cluster") {
+		t.Errorf("ARN id answer missing aws_ecs_cluster:\n%s", text)
+	}
+
+	// unknown method
+	errObj := lines[8]["error"].(map[string]any)
+	if errObj["code"].(float64) != -32601 {
+		t.Errorf("unknown method code = %v", errObj["code"])
+	}
+
+	// malformed JSON: -32700 with id null
+	if lines[9]["id"] != nil {
+		t.Errorf("malformed line id = %v, want null", lines[9]["id"])
+	}
+	errObj = lines[9]["error"].(map[string]any)
+	if errObj["code"].(float64) != -32700 {
+		t.Errorf("malformed line code = %v", errObj["code"])
+	}
+}
+
+func TestPingAndProtocolEcho(t *testing.T) {
+	in := request(1, "initialize", map[string]any{"protocolVersion": "2099-01-01"}) +
+		request(2, "ping", nil) +
+		request(3, "tools/call", map[string]any{"name": "no_such_tool"}) +
+		request(4, "tools/call", map[string]any{"name": "explain_kind"})
+
+	lines := runSession(t, in)
+	if len(lines) != 4 {
+		t.Fatalf("got %d lines, want 4", len(lines))
+	}
+	if pv := lines[0]["result"].(map[string]any)["protocolVersion"]; pv != "2025-06-18" {
+		t.Errorf("unknown protocolVersion should fall back to 2025-06-18, got %v", pv)
+	}
+	if lines[1]["result"] == nil {
+		t.Error("ping returned no result")
+	}
+	for _, l := range lines[2:] {
+		if e := l["error"].(map[string]any); e["code"].(float64) != -32602 {
+			t.Errorf("bad tool call code = %v, want -32602", e["code"])
+		}
+	}
+}
