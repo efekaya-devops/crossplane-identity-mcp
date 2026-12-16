@@ -53,10 +53,20 @@ Or use it in any MCP client:
 The identity rules are generated from the crossplane-contrib
 provider-upjet-* providers (Apache-2.0) via
 [crossplane-external-names](https://github.com/efekaya-devops/crossplane-external-names).
-The dataset version is recorded in `data/SOURCE`.
+The embedded copy is the dataset at commit 1b65b61, built from
+provider-upjet-azure v3.0.0, provider-upjet-aws v2.10.0 and
+provider-upjet-gcp v3.2.0 (also recorded in `data/SOURCE`).
+
+## Limits
+
+The rules are read from provider source code, not from running providers, so
+some rows are incomplete or wrong. `custom` records are not analysed per
+record, Azure cloud resource types are empty for some kinds, and known
+upstream template typos are kept as written. The dataset README lists the
+open points. Answers are advice for a human to check, not a guarantee.
 
 Read-only, offline, no cloud or cluster access.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -1,0 +1,9 @@
+crossplane-identity-mcp (ortoo)
+Licensed under the Apache License 2.0 (see LICENSE).
+
+data/*.json is a copy of the crossplane-external-names dataset
+(https://github.com/efekaya-devops/crossplane-external-names, Apache-2.0).
+That dataset is generated from the Go source of crossplane-contrib
+provider-upjet-azure, provider-upjet-aws and provider-upjet-gcp
+(https://github.com/crossplane-contrib, Apache-2.0). See data/SOURCE for the
+dataset commit and the NOTICE file of that repository for details.
