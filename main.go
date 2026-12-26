@@ -32,26 +32,33 @@ type kindRef struct {
 	Versions []string `json:"versions"`
 }
 
+type observeField struct {
+	Field     string `json:"field"`
+	Terraform string `json:"terraform"`
+}
+
 type record struct {
-	Provider          string   `json:"provider"`
-	ProviderVersion   string   `json:"providerVersion"`
-	TerraformType     string   `json:"terraformType"`
-	UpstreamFunc      string   `json:"upstreamFunc"`
-	UpstreamArgs      []string `json:"upstreamArgs"`
-	Identity          string   `json:"identity"`
-	BaseClass         string   `json:"baseClass,omitempty"`
-	ExternalNameIs    string   `json:"externalNameIs"`
-	IDTemplate        string   `json:"idTemplate"`
-	Pinnable          bool     `json:"pinnable"`
-	WedgeRisk         string   `json:"wedgeRisk"`
-	WedgeReason       string   `json:"wedgeReason"`
-	Overrides         []string `json:"overrides,omitempty"`
-	OverriddenIn      string   `json:"overriddenIn,omitempty"`
-	KnownIssues       []issue  `json:"knownIssues,omitempty"`
-	TemplateProblems  []string `json:"templateProblems,omitempty"`
-	CloudResourceType string   `json:"cloudResourceType"`
-	Cluster           *kindRef `json:"cluster,omitempty"`
-	Namespaced        *kindRef `json:"namespaced,omitempty"`
+	Provider          string         `json:"provider"`
+	ProviderVersion   string         `json:"providerVersion"`
+	TerraformType     string         `json:"terraformType"`
+	UpstreamFunc      string         `json:"upstreamFunc"`
+	UpstreamArgs      []string       `json:"upstreamArgs"`
+	Identity          string         `json:"identity"`
+	BaseClass         string         `json:"baseClass,omitempty"`
+	ExternalNameIs    string         `json:"externalNameIs"`
+	IDTemplate        string         `json:"idTemplate"`
+	ExternalNameFrom  string         `json:"externalNameFrom"`
+	ObserveFields     []observeField `json:"observeFields,omitempty"`
+	Pinnable          bool           `json:"pinnable"`
+	WedgeRisk         string         `json:"wedgeRisk"`
+	WedgeReason       string         `json:"wedgeReason"`
+	Overrides         []string       `json:"overrides,omitempty"`
+	OverriddenIn      string         `json:"overriddenIn,omitempty"`
+	KnownIssues       []issue        `json:"knownIssues,omitempty"`
+	TemplateProblems  []string       `json:"templateProblems,omitempty"`
+	CloudResourceType string         `json:"cloudResourceType"`
+	Cluster           *kindRef       `json:"cluster,omitempty"`
+	Namespaced        *kindRef       `json:"namespaced,omitempty"`
 }
 
 var records []record
@@ -509,21 +516,36 @@ func placeholder(r record) string {
 	return "<" + r.ExternalNameIs + ">"
 }
 
-var phRe = regexp.MustCompile(`\{(\w+)\}`)
-
-var builtinPlaceholders = map[string]bool{
-	"name": true, "subscriptionId": true, "project": true,
-	"region": true, "accountId": true, "partition": true,
-}
-
-func templateFields(idTemplate string) []string {
-	var out []string
-	for _, m := range phRe.FindAllStringSubmatch(idTemplate, -1) {
-		if !builtinPlaceholders[m[1]] {
-			out = append(out, m[1])
-		}
+// forProvider lists the fields that identify an existing resource.
+func forProvider(r record) string {
+	if len(r.ObserveFields) == 0 {
+		return "  forProvider: {}\n"
+	}
+	out := "  forProvider: # leave out what the resource doesn't use\n"
+	for _, f := range r.ObserveFields {
+		out += fmt.Sprintf("    %s: <%s>\n", f.Field, f.Terraform)
 	}
 	return out
+}
+
+// nameFromState puts the dataset's externalNameFrom into words.
+func nameFromState(r record) string {
+	from := r.ExternalNameFrom
+	switch {
+	case from == "id":
+		return "the id attribute"
+	case from == "template":
+		return "the {name} part of the id attribute, which looks like " + r.IDTemplate
+	case from == "id:last:1":
+		return "the last part of the id attribute, after the last slash"
+	case strings.HasPrefix(from, "id:last:"):
+		return "the last " + strings.TrimPrefix(from, "id:last:") + " parts of the id attribute, with the slash between them"
+	case strings.HasPrefix(from, "id:trim:"):
+		return "the id attribute without " + strings.TrimPrefix(from, "id:trim:")
+	case strings.HasPrefix(from, "attributes:"):
+		return "these attributes, joined with a slash, empty ones left out: " + strings.ReplaceAll(strings.TrimPrefix(from, "attributes:"), ",", ", ")
+	}
+	return ""
 }
 
 func terraformToCrossplane(tfType string) (string, error) {
@@ -555,13 +577,13 @@ func terraformToCrossplane(tfType string) (string, error) {
 		fmt.Fprintf(&b, "apiVersion: %s/%s\n", kr.Group, highestVersion(kr.Versions))
 		fmt.Fprintf(&b, "kind: %s\n", kr.Kind)
 		fmt.Fprintf(&b, "metadata:\n  name: <name>\n  annotations:\n    crossplane.io/external-name: %s\n", placeholder(r))
-		fmt.Fprintf(&b, "spec:\n  managementPolicies: [\"Observe\"]\n  forProvider: {}\n```\n")
+		fmt.Fprintf(&b, "spec:\n  managementPolicies: [\"Observe\"]\n%s```\n", forProvider(r))
+		if how := nameFromState(r); how != "" {
+			fmt.Fprintf(&b, "\nIn a Terraform state, the external-name is %s.\n", how)
+		}
 	}
 	if r.Identity == "templated" && r.IDTemplate != "" {
-		fmt.Fprintf(&b, "\nThe provider builds the full ID from: %s; required forProvider fields are the template placeholders other than {name}, {subscriptionId}, {project}, {region}, {accountId}, {partition}.\n", r.IDTemplate)
-		if fields := templateFields(r.IDTemplate); len(fields) > 0 {
-			fmt.Fprintf(&b, "Fields: %s\n", strings.Join(fields, ", "))
-		}
+		fmt.Fprintf(&b, "\nThe provider builds the full ID from: %s\n", r.IDTemplate)
 	}
 	jsonBlock(&b, []record{r})
 	return b.String(), nil

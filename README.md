@@ -16,7 +16,8 @@ the steppe.
   advice line.
 - `terraform_to_crossplane`: which Crossplane kind does a Terraform type map
   to? Example: `azurerm_storage_account` returns `storage.azure.upbound.io`
-  plus a minimal Observe-only import manifest.
+  plus an Observe-only import manifest with the fields that identify the
+  resource, and where the external-name is in a Terraform state.
 - `cloud_id_to_kind`: which kind owns this cloud ID? Example:
   `/subscriptions/.../providers/Microsoft.Storage/storageAccounts/acc1`
   matches `azurerm_storage_account`.
