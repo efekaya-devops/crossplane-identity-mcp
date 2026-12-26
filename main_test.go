@@ -77,7 +77,7 @@ func TestScriptedSession(t *testing.T) {
 	if res["protocolVersion"] != "2025-06-18" {
 		t.Errorf("protocolVersion = %v", res["protocolVersion"])
 	}
-	if si := res["serverInfo"].(map[string]any); si["name"] != "ortoo" || si["version"] != "0.1.0" {
+	if si := res["serverInfo"].(map[string]any); si["name"] != "ortoo" || si["version"] != serverVersion() {
 		t.Errorf("serverInfo = %v", si)
 	}
 	if caps := res["capabilities"].(map[string]any); caps["tools"] == nil {
@@ -159,6 +159,31 @@ func TestScriptedSession(t *testing.T) {
 	errObj = lines[9]["error"].(map[string]any)
 	if errObj["code"].(float64) != -32700 {
 		t.Errorf("malformed line code = %v", errObj["code"])
+	}
+}
+
+// Fails when the dataset gains a field that record does not read.
+func TestDatasetFieldsKnown(t *testing.T) {
+	for _, p := range []string{"azure", "aws", "gcp"} {
+		b, err := dataFS.ReadFile("data/" + p + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		var rs []record
+		if err := dec.Decode(&rs); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+		if len(rs) == 0 {
+			t.Errorf("%s: no records", p)
+		}
+	}
+}
+
+func TestTemplateProblemShown(t *testing.T) {
+	if got := explainKind("google_spanner_instance"); !strings.Contains(got, "Template problem upstream:") {
+		t.Errorf("template problem missing:\n%s", got)
 	}
 }
 
