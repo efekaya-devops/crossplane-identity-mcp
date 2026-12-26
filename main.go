@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,12 +48,26 @@ type record struct {
 	Overrides         []string `json:"overrides,omitempty"`
 	OverriddenIn      string   `json:"overriddenIn,omitempty"`
 	KnownIssues       []issue  `json:"knownIssues,omitempty"`
+	TemplateProblems  []string `json:"templateProblems,omitempty"`
 	CloudResourceType string   `json:"cloudResourceType"`
 	Cluster           *kindRef `json:"cluster,omitempty"`
 	Namespaced        *kindRef `json:"namespaced,omitempty"`
 }
 
 var records []record
+
+// version is set by the release build; "go install" builds carry it in the build info.
+var version string
+
+func serverVersion() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(bi.Main.Version, "v") {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return "dev"
+}
 
 func init() {
 	entries, err := dataFS.ReadDir("data")
@@ -148,7 +163,7 @@ func initializeResult(pv string) map[string]any {
 	return map[string]any{
 		"protocolVersion": pv,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
-		"serverInfo":      map[string]any{"name": "ortoo", "version": "0.1.0"},
+		"serverInfo":      map[string]any{"name": "ortoo", "version": serverVersion()},
 		"instructions":    "ortoo answers how Crossplane managed resources get their identity: external names, cloud IDs, pinnability, and wedge risk for Crossplane for Terraform (upjet) kinds.",
 	}
 }
@@ -378,6 +393,9 @@ func explainKind(query string) string {
 			fmt.Fprintf(&b, "Cloud ID template: %s\n", r.IDTemplate)
 		} else {
 			b.WriteString("Cloud ID template: none; the provider builds the ID itself\n")
+		}
+		for _, p := range r.TemplateProblems {
+			fmt.Fprintf(&b, "Template problem upstream: %s\n", p)
 		}
 		fmt.Fprintf(&b, "Wedge risk: %s\n", r.WedgeRisk)
 		if r.WedgeReason != "" {

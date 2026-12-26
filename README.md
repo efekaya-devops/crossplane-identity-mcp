@@ -30,6 +30,9 @@ the steppe.
 go install github.com/efekaya-devops/crossplane-identity-mcp@latest
 ```
 
+Or download a binary from the
+[releases](https://github.com/efekaya-devops/crossplane-identity-mcp/releases).
+
 Add it to Claude Code:
 
 ```sh
@@ -53,9 +56,9 @@ Or use it in any MCP client:
 The identity rules are generated from the crossplane-contrib
 provider-upjet-* providers (Apache-2.0) via
 [crossplane-external-names](https://github.com/efekaya-devops/crossplane-external-names).
-The embedded copy is the dataset at commit 1b65b61, built from
-provider-upjet-azure v3.0.0, provider-upjet-aws v2.10.0 and
-provider-upjet-gcp v3.2.0 (also recorded in `data/SOURCE`).
+`data/SOURCE` names the dataset release that is embedded, and
+`explain_kind` shows the provider version of each record. A weekly check opens a
+pull request when the dataset has a new release.
 
 ## Limits
 

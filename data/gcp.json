@@ -11955,12 +11955,12 @@
     ],
     "identity": "templated",
     "externalNameIs": "name",
-    "idTemplate": "{\u003cno value\u003e}/repos/{name}",
+    "idTemplate": "{<no value>}/repos/{name}",
     "pinnable": true,
     "wedgeRisk": "low",
     "wedgeReason": "",
     "templateProblems": [
-      "unknown root \".terraformProviderConfig\" (renders as \u003cno value\u003e)"
+      "unknown root \".terraformProviderConfig\" (renders as <no value>)"
     ],
     "cloudResourceType": "",
     "cluster": {
@@ -12107,12 +12107,12 @@
     ],
     "identity": "templated",
     "externalNameIs": "name",
-    "idTemplate": "{\u003cno value\u003e}/instance/{name}",
+    "idTemplate": "{<no value>}/instance/{name}",
     "pinnable": true,
     "wedgeRisk": "low",
     "wedgeReason": "",
     "templateProblems": [
-      "unknown root \".terraformProviderConfig\" (renders as \u003cno value\u003e)"
+      "unknown root \".terraformProviderConfig\" (renders as <no value>)"
     ],
     "cloudResourceType": "",
     "cluster": {
