@@ -209,3 +209,28 @@ func TestPingAndProtocolEcho(t *testing.T) {
 		}
 	}
 }
+
+func TestImportManifestHasIdentifyingFields(t *testing.T) {
+	for tf, wants := range map[string][]string{
+		"azurerm_subnet":           {"    resourceGroupName: <resource_group_name>\n", "    virtualNetworkName: <virtual_network_name>\n", "the {name} part of the id"},
+		"azurerm_key_vault_secret": {"    keyVaultId: <key_vault_id>\n", "the last 2 parts of the id"},
+		"aws_kms_alias":            {"    region: <region>\n", "without alias/"},
+		"aws_iam_role":             {"  forProvider: {}\n", "is the id attribute."},
+	} {
+		text, err := terraformToCrossplane(tf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range wants {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s: no %q in:\n%s", tf, w, text)
+			}
+		}
+	}
+	// Every rule in the dataset must have words.
+	for _, r := range records {
+		if r.ExternalNameFrom != "" && nameFromState(r) == "" {
+			t.Errorf("%s: unknown externalNameFrom %q", r.TerraformType, r.ExternalNameFrom)
+		}
+	}
+}
