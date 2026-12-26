@@ -19,3 +19,7 @@ jobs:
       - run: go test ./...
       - name: data matches the release in data/SOURCE
         run: ./update.sh && git diff --exit-code --stat
+      - name: container image starts and answers
+        run: |
+          docker buildx build --load --build-arg VERSION=ci -t ortoo .
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | docker run -i --rm ortoo | grep '"version":"ci"'
