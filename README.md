@@ -25,6 +25,18 @@ the steppe.
   assigns the ID and the provider may lose it? Example: provider `azure`
   lists every provider-generated kind, capped at 200.
 
+## Resources
+
+- `ortoo://dataset`: the provider versions and record counts in this build.
+- `ortoo://kind/{terraform_type}`: the identity rules of one resource type, for
+  example `ortoo://kind/azurerm_storage_account`.
+
+## Prompts
+
+- `import_resource`: write an Observe-only manifest for a cloud resource that
+  already exists, from its cloud ID.
+- `review_composition`: check a Composition for external-name mistakes.
+
 ## Install
 
 ```sh
