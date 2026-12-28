@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -231,6 +232,74 @@ func TestImportManifestHasIdentifyingFields(t *testing.T) {
 	for _, r := range records {
 		if r.ExternalNameFrom != "" && nameFromState(r) == "" {
 			t.Errorf("%s: unknown externalNameFrom %q", r.TerraformType, r.ExternalNameFrom)
+		}
+	}
+}
+
+func TestResources(t *testing.T) {
+	read := func(id int, uri string) string {
+		return request(id, "resources/read", map[string]any{"uri": uri})
+	}
+	lines := runSession(t, request(1, "initialize", nil)+
+		request(2, "resources/list", nil)+
+		request(3, "resources/templates/list", nil)+
+		read(4, "ortoo://dataset")+
+		read(5, "ortoo://kind/azurerm_storage_account")+
+		read(6, "ortoo://kind/no_such_type")+
+		read(7, "file:///etc/passwd"))
+	caps := lines[0]["result"].(map[string]any)["capabilities"].(map[string]any)
+	if caps["resources"] == nil || caps["prompts"] == nil {
+		t.Errorf("capabilities = %v", caps)
+	}
+	if l := lines[1]["result"].(map[string]any)["resources"].([]any); len(l) != 1 {
+		t.Errorf("resources = %v", l)
+	}
+	if l := lines[2]["result"].(map[string]any)["resourceTemplates"].([]any); len(l) != 1 {
+		t.Errorf("resourceTemplates = %v", l)
+	}
+	for i, want := range map[int]string{3: "provider-upjet-aws", 4: "Microsoft.Storage/storageAccounts/{name}"} {
+		c := lines[i]["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)
+		if !strings.Contains(c["text"].(string), want) {
+			t.Errorf("line %d: no %q in:\n%s", i, want, c["text"])
+		}
+	}
+	for _, l := range lines[5:] {
+		if e, ok := l["error"].(map[string]any); !ok || e["code"].(float64) != -32002 {
+			t.Errorf("want error -32002, got %v", l)
+		}
+	}
+}
+
+func TestPrompts(t *testing.T) {
+	get := func(id int, name string, args map[string]any) string {
+		return request(id, "prompts/get", map[string]any{"name": name, "arguments": args})
+	}
+	lines := runSession(t, request(1, "prompts/list", nil)+
+		get(2, "import_resource", map[string]any{"id": "arn:aws:s3:::100%s"})+
+		get(3, "review_composition", map[string]any{"composition": "kind: Composition"})+
+		get(4, "review_composition", nil)+
+		get(5, "no_such_prompt", nil))
+	if l := lines[0]["result"].(map[string]any)["prompts"].([]any); len(l) != 2 {
+		t.Errorf("prompts = %v", l)
+	}
+	for i, want := range map[int]string{1: "arn:aws:s3:::100%s", 2: "kind: Composition"} {
+		m := lines[i]["result"].(map[string]any)["messages"].([]any)[0].(map[string]any)
+		if text := m["content"].(map[string]any)["text"].(string); !strings.Contains(text, want) || strings.Contains(text, "%!") {
+			t.Errorf("line %d:\n%s", i, text)
+		}
+	}
+	for _, l := range lines[3:] {
+		if e, ok := l["error"].(map[string]any); !ok || e["code"].(float64) != -32602 {
+			t.Errorf("want error -32602, got %v", l)
+		}
+	}
+	// A prompt must only name tools that exist.
+	b, _ := json.Marshal(tools)
+	for _, p := range prompts {
+		for _, w := range regexp.MustCompile(`[a-z]+(_[a-z]+)+`).FindAllString(p.text, -1) {
+			if !strings.Contains(string(b), `"name":"`+w+`"`) {
+				t.Errorf("%s names unknown tool %q", p.Name, w)
+			}
 		}
 	}
 }

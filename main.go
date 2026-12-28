@@ -156,6 +156,16 @@ func handle(line string, w io.Writer) {
 		send(w, req.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
 		handleToolCall(req.Params, req.ID, w)
+	case "resources/list":
+		send(w, req.ID, map[string]any{"resources": resources}, nil)
+	case "resources/templates/list":
+		send(w, req.ID, map[string]any{"resourceTemplates": resourceTemplates}, nil)
+	case "resources/read":
+		handleResourceRead(req.Params, req.ID, w)
+	case "prompts/list":
+		send(w, req.ID, map[string]any{"prompts": prompts}, nil)
+	case "prompts/get":
+		handlePromptGet(req.Params, req.ID, w)
 	default:
 		send(w, req.ID, nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method})
 	}
@@ -169,7 +179,7 @@ func initializeResult(pv string) map[string]any {
 	}
 	return map[string]any{
 		"protocolVersion": pv,
-		"capabilities":    map[string]any{"tools": map[string]any{}},
+		"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
 		"serverInfo":      map[string]any{"name": "ortoo", "version": serverVersion()},
 		"instructions":    "ortoo answers how Crossplane managed resources get their identity: external names, cloud IDs, pinnability, and wedge risk for Crossplane for Terraform (upjet) kinds.",
 	}
@@ -276,6 +286,148 @@ func callTool(name string, args map[string]any) (string, error) {
 		return listWedgeRisk(prov, strings.TrimSpace(group)), nil
 	}
 	return "", fmt.Errorf("unknown tool: %s", name)
+}
+
+// Resources: the same answers as the tools, for clients that attach context by URI.
+
+const (
+	datasetURI = "ortoo://dataset"
+	kindURI    = "ortoo://kind/"
+)
+
+var resources = []any{
+	map[string]any{
+		"uri":         datasetURI,
+		"name":        "dataset",
+		"description": "Provider versions and the number of resource types in the embedded dataset.",
+		"mimeType":    "text/plain",
+	},
+}
+
+var resourceTemplates = []any{
+	map[string]any{
+		"uriTemplate": kindURI + "{terraform_type}",
+		"name":        "kind",
+		"description": "The identity rules of one resource type, e.g. ortoo://kind/azurerm_storage_account.",
+		"mimeType":    "text/plain",
+	},
+}
+
+func handleResourceRead(params json.RawMessage, id json.RawMessage, w io.Writer) {
+	var p struct {
+		URI string `json:"uri"`
+	}
+	json.Unmarshal(params, &p)
+	text, ok := readResource(p.URI)
+	if !ok {
+		send(w, id, nil, &rpcError{Code: -32002, Message: "resource not found: " + p.URI})
+		return
+	}
+	send(w, id, map[string]any{
+		"contents": []any{map[string]any{"uri": p.URI, "mimeType": "text/plain", "text": text}},
+	}, nil)
+}
+
+func readResource(uri string) (string, bool) {
+	if uri == datasetURI {
+		return datasetSummary(), true
+	}
+	tf, ok := strings.CutPrefix(uri, kindURI)
+	if !ok {
+		return "", false
+	}
+	for _, r := range records {
+		if r.TerraformType == tf {
+			return explainKind(tf), true
+		}
+	}
+	return "", false
+}
+
+func datasetSummary() string {
+	count := map[string]int{}
+	for _, r := range records {
+		count[r.Provider+" "+r.ProviderVersion]++
+	}
+	lines := make([]string, 0, len(count))
+	for k, n := range count {
+		lines = append(lines, fmt.Sprintf("%s: %d resource types\n", k, n))
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, "")
+}
+
+// Prompts: ready-made questions that a person picks in their client.
+
+type promptArg struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Required    bool   `json:"required"`
+}
+
+type prompt struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Arguments   []promptArg `json:"arguments"`
+	text        string      // %s is the value of the only argument
+}
+
+var prompts = []prompt{
+	{
+		Name:        "import_resource",
+		Description: "Write an Observe-only Crossplane manifest for a cloud resource that already exists.",
+		Arguments:   []promptArg{{"id", "The cloud ID: an Azure resource ID, an AWS ARN or a GCP path.", true}},
+		text: `Write a Crossplane manifest that imports this existing cloud resource:
+
+%s
+
+1. Call cloud_id_to_kind with the ID. If several kinds match, ask me which one it is.
+2. Call terraform_to_crossplane with the Terraform type of that kind.
+3. Fill in the external-name and the fields from the ID. List every value the ID does not contain; do not guess it.
+4. Keep managementPolicies on Observe, so Crossplane only reads the resource.`,
+	},
+	{
+		Name:        "review_composition",
+		Description: "Check a Composition for external-name mistakes that get resources stuck or duplicated.",
+		Arguments:   []promptArg{{"composition", "The YAML of the Composition.", true}},
+		text: `Check the external names in this Crossplane Composition:
+
+%s
+
+1. Call explain_kind with group/Kind for every managed resource in it.
+2. Say per resource whether crossplane.io/external-name is set and whether its value has the form that explain_kind describes.
+3. If a resource can be pinned and is not, propose a value that comes from the claim, so a rebuilt cluster finds the same resource again.
+4. If the cloud assigns the ID, say so and do not propose a made-up name.
+5. Say which resources you could not check. Do not change anything else.`,
+	},
+}
+
+func handlePromptGet(params json.RawMessage, id json.RawMessage, w io.Writer) {
+	var p struct {
+		Name      string            `json:"name"`
+		Arguments map[string]string `json:"arguments"`
+	}
+	json.Unmarshal(params, &p)
+	for _, pr := range prompts {
+		if pr.Name != p.Name {
+			continue
+		}
+		arg := pr.Arguments[0].Name
+		v := strings.TrimSpace(p.Arguments[arg])
+		if v == "" {
+			send(w, id, nil, &rpcError{Code: -32602, Message: fmt.Sprintf("missing or invalid %q argument", arg)})
+			return
+		}
+		send(w, id, map[string]any{
+			"description": pr.Description,
+			"messages": []any{map[string]any{
+				"role":    "user",
+				"content": map[string]any{"type": "text", "text": fmt.Sprintf(pr.text, v)},
+			}},
+		}, nil)
+		return
+	}
+	send(w, id, nil, &rpcError{Code: -32602, Message: "unknown prompt: " + p.Name})
 }
 
 // Shared answer helpers.
