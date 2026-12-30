@@ -8,6 +8,8 @@ cloud or a cluster.
 The name: ortoo were the Mongol relay stations that passed messages across
 the steppe.
 
+![Terminal demo: an MCP client lists the ortoo tools over stdio, then asks how a function app gets its identity, how to import a storage account, and which Azure web kinds can wedge.](docs/img/ortoo.gif)
+
 ## Tools
 
 - `explain_kind`: how does a kind get its identity, and is it safe to pin?
